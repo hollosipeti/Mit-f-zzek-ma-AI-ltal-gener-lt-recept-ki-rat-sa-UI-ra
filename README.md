@@ -141,68 +141,91 @@ actions:
 mode: single
 
 ```
-## Tettszik a recept? Küld el magadnak e-mailban. ##
+## Tetszik a recept? Küldd el magadnak e-mailben!
 
-### 1. Lépés: E-mail küldő (SMTP) beállítása (configuration.yaml) ### 
+### 1. Lépés: Az SMTP integráció beállítása
 
-Ha még nem küldtél e-mailt a Home Assistantból, be kell állítanod egy küldő fiókot a configuration.yaml fájlban. Például Gmail.
+Az aktuális Home Assistantban az SMTP integrációt már a grafikus felületen konfiguráljuk. Az új beállításhoz nem kell a configuration.yaml fájlba notify blokkot írni.
 
-#### Fontos: A Gmailhez egy úgynevezett "Alkalmazásjelszót" (App Password) kell generálnod a Google fiókod biztonsági beállításainál, a sima jelszavad nem lesz jó! ####
+Menj a Settings → Devices & services → Add integration menübe, és válaszd az **SMTP** integrációt.
 
-Másold be ezt a configuration.yaml-be és indítsd újra a HA-t:
+Gmail esetén a következő adatokat add meg:
+
+| Beállítás | Érték |
+|---|---|
+| Sender email | saját Gmail-címed |
+| Sender name | Konyhai Asszisztens |
+| Host | smtp.gmail.com |
+| Port | 587 |
+| Connection security | STARTTLS |
+| Username | saját Gmail-címed |
+| Password | Google-alkalmazásjelszó |
+| Verify SSL certificate | Bekapcsolva |
+
+A Gmailhez kétlépcsős azonosítás és alkalmazásjelszó szükséges, amennyiben a fiókod támogatja ezt. A normál Gmail-jelszó helyett a [Google alkalmazásjelszavak](https://myaccount.google.com/apppasswords) oldalán létrehozott jelszót használd.
+
+A konfigurálás során add meg az első címzettet. További címzetteket az SMTP integráció **Add recipient** lehetőségével adhatsz hozzá. Minden címzetthez külön notify entitás jön létre.
+
+A régebbi YAML-konfigurációról áttérve ellenőrizd az SMTP integráció és a címzettek meglétét, majd a régi SMTP notify bejegyzést csak akkor távolítsd el a configuration.yaml fájlból, ha már nincs rá szükség. Más notify bejegyzéseket ne törölj.
+
+Hivatalos dokumentáció: https://www.home-assistant.io/integrations/smtp/
+
+### 2. Lépés: Az e-mail-küldő script létrehozása
+
+A script a már meglévő szenzorból olvassa ki a receptet, majd a notify.send_message művelettel küldi el. A notify.recept_kuldod itt példa entitásazonosító: cseréld ki az SMTP integráció által létrehozott tényleges címzett-entitásra.
 
 ```yaml
-
-notify:
-  - name: "recept_kuldod"
-    platform: smtp
-    server: "smtp.gmail.com"
-    port: 587
-    timeout: 15
-    sender: "sajat.email@gmail.com"
-    encryption: starttls
-    username: "sajat.email@gmail.com"
-    password: "ide_jon_a_general_alkalmazasjelszo"
-    recipient: "sajat.email@gmail.com" # Ide küldi a receptet
-    sender_name: "Konyhai Asszisztens"
-
-```
-### 2. Lépés: A Mentés Script létrehozása ### 
-   
-Csinálnunk kell egy scriptet, ami kiolvassa a receptet abból a szenzorból, amit korábban létrehoztunk, és elküldi az e-mailt.
-
-Hozd létre ezt a scriptet:
-
-```yaml
-
 alias: Send recipe by email
 icon: mdi:email-send
 sequence:
-  - action: notify.recept_kuldod
+  - variables:
+      recipe_name: "{{ state_attr('sensor.konyhai_recept', 'recept_neve') | default('Recept', true) }}"
+      recipe_text: "{{ state_attr('sensor.konyhai_recept', 'recept_szoveg') | default('', true) }}"
+  - if:
+      - condition: template
+        value_template: "{{ recipe_text | trim | length == 0 }}"
+    then:
+      - stop: "Nincs elküldhető recept."
+        error: true
+  - action: notify.send_message
+    target:
+      entity_id: notify.recept_kuldod
     data:
-      title: "👨‍🍳 Recept: {{ state_attr('sensor.konyhai_recept', 'recept_neve') }}"
-      message: >-
+      title: "👨‍🍳 Recept: {{ recipe_name }}"
+      message: |-
         Íme a kért recept:
 
         📊 Becsült tápérték az egész ételre:
-
-        🔥 Kalória: {{ state_attr('sensor.konyhai_recept', 'kaloria') |
-        default('Nincs adat', true) }}
-
-        🍞 Szénhidrát: {{ state_attr('sensor.konyhai_recept', 'szenhidrat') |
-        default('Nincs adat', true) }}
-
+        🔥 Kalória: {{ state_attr('sensor.konyhai_recept', 'kaloria') | default('Nincs adat', true) }}
+        🍞 Szénhidrát: {{ state_attr('sensor.konyhai_recept', 'szenhidrat') | default('Nincs adat', true) }}
 
         -------------------------------------------
 
-
-        {{ state_attr('sensor.konyhai_recept', 'recept_szoveg') }}
+        {{ recipe_text }}
 mode: single
-
 ```
 
-### 3. Lépés: A Gomb hozzáadása a Dashboardhoz ### 
+A script nem küld üres receptet. A message mezőben a |‑ jelölés megtartja a levél sortöréseit.
 
-Végül menj arra az oldalra, ahol a receptet kiíratod, szerkeszd a dashboardot, és adj hozzá egy tettszőleges a gomb (Button) kártyát pontosan a Markdown kártyád (a recept szövege) alá. Ez a gomb indítsa el a fenti scriptet. Nálam két gomb van. Két felé is tudok küldeni:
+### 3. Lépés: A gomb hozzáadása a dashboardhoz
+
+A meglévő gombokat nem kell módosítani, ha a script entitásazonosítója változatlan maradt. Új gomb létrehozásához például ezt a natív Button kártyát használhatod:
+
+```yaml
+type: button
+name: Recept küldése e-mailben
+icon: mdi:email-send
+tap_action:
+  action: perform-action
+  perform_action: script.send_recipe_by_email
+```
+
+A script.send_recipe_by_email az előző lépésben létrehozott script példa entitásazonosítója. Szükség esetén cseréld ki a sajátodra.
+
+Ha két külön gombbal két külön címzettnek szeretnél küldeni, készíts két scriptet eltérő notify célentitással. Ha egyszerre több címzettnek szeretnél küldeni, a target.entity_id alatt listában is megadhatod az entitásokat.
 
 <img src="send.png" width="50%">
+
+### 4. Lépés: Tesztelés
+
+A Developer tools → Actions menüben válaszd a notify.send_message műveletet, a címzett notify entitását, majd adj meg egy próbaüzenetet. Ha a levél megérkezik, kérj egy receptet, és próbáld ki a dashboard gombját is.
